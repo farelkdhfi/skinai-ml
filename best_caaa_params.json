@@ -1,0 +1,36 @@
+{
+  "caaa_best_params": {
+    "acne_max_threshold": 0.72,
+    "acne_single_strong_threshold": 0.88,
+    "normal_guard_for_acne": 0.35,
+    "oily_region_threshold": 0.37,
+    "oily_count_avg_min": 0.2,
+    "oily_avg_threshold": 0.34,
+    "oily_max_trigger": 0.54,
+    "oily_margin_tolerance": -0.15,
+    "normal_min_threshold": 0.58,
+    "normal_fallback_margin": 0.1,
+    "acne_min_regions": 2,
+    "oily_min_regions": 2
+  },
+  "val_set_accuracy": 0.766667,
+  "val_set_f1_macro": 0.763378,
+  "val_confusion_matrix": [
+    [
+      37,
+      1,
+      0
+    ],
+    [
+      4,
+      25,
+      15
+    ],
+    [
+      4,
+      4,
+      30
+    ]
+  ],
+  "note": "Parameter ini di-tuning di Validation Set (Val_4_Regions). Gunakan HANYA SEKALI di Test Set (Test_4_Regions) untuk evaluasi final. Jangan modifikasi setelah melihat hasil test set."
+}

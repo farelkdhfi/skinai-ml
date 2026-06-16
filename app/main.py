@@ -34,17 +34,20 @@ class PredictRequest(BaseModel):
     images: Dict[str, str] = Field(..., description="region -> base64 image")
     full_face_image: str | None = Field(None, description="Base64 gambar wajah penuh asli")
     bounding_boxes: Dict[str, BoundingBox] | None = Field(None, description="Koordinat kotak tiap region")
+    aggregation_method: str = Field("racwv", description="Metode voting: 'racwv' atau 'caaa'")
 
 class PredictResponse(BaseModel):
     status: str
     predictions: list
     region_aware_result: dict
+    caaa_result: dict
     final_result: dict
 
 class PredictWithGradCAMResponse(BaseModel):
     status: str
     predictions: list
     region_aware_result: dict
+    caaa_result: dict
     final_result: dict
     gradcam_heatmaps: Dict[str, str | None]
     cfcm_image: str | None = Field(None, description="Base64 hasil Composite Facial Condition Map")
@@ -139,7 +142,8 @@ async def predict(request: PredictRequest):
         raise HTTPException(status_code=503, detail="Model not loaded")
     
     try:
-        from app.utils.helpers import decode_base64_image, region_aware_voting
+        # Tambahkan import condition_aware_asymmetric_aggregation
+        from app.utils.helpers import decode_base64_image, region_aware_voting, condition_aware_asymmetric_aggregation
         
         predictions = []
         class_names = ["Acne", "Oily", "Normal"]
@@ -149,7 +153,6 @@ async def predict(request: PredictRequest):
             image = decode_base64_image(b64_image)
             preprocessed = classifier.preprocess_image(image)
             
-            # Ambil probabilitas komplit
             probs_dict = classifier.predict_proba(preprocessed)
             best_class = max(probs_dict, key=probs_dict.get)
             best_confidence = probs_dict[best_class]
@@ -161,14 +164,36 @@ async def predict(request: PredictRequest):
                 "probs_dict": {k: float(v) for k, v in probs_dict.items()}
             })
             
-        # Eksekusi mekanisme voting yang tersisa
+        # Eksekusi RACWV
         reg_result = region_aware_voting(predictions, region_weights, class_names, regions_list)
+        
+        # Eksekusi CAAA dengan Best Parameters dari JSON (GridSearch)
+        caaa_result = condition_aware_asymmetric_aggregation(
+            predictions=predictions,
+            class_names=class_names,
+            acne_max_threshold=0.72,
+            acne_min_regions=2,
+            acne_single_strong_threshold=0.88,
+            normal_guard_for_acne=0.35,
+            oily_region_threshold=0.37,
+            oily_min_regions=2,
+            oily_count_avg_min=0.20,
+            oily_avg_threshold=0.34,
+            oily_max_trigger=0.54,
+            oily_margin_tolerance=-0.15,
+            normal_min_threshold=0.58,
+            normal_fallback_margin=0.10
+        )
+        
+        # Penentuan hasil akhir berdasarkan pilihan user/frontend
+        final_result = caaa_result if request.aggregation_method.lower() == "caaa" else reg_result
         
         return {
             "status": "success",
             "predictions": predictions,
             "region_aware_result": reg_result,
-            "final_result": reg_result  # Menggunakan Region-Aware sebagai output ke frontend
+            "caaa_result": caaa_result,
+            "final_result": final_result
         }
         
     except ValueError as e:
@@ -186,7 +211,7 @@ async def predict_with_gradcam(request: PredictRequest):
     try:
         from app.utils.helpers import (
             decode_base64_image, encode_image_to_base64,
-            create_heatmap_overlay, region_aware_voting
+            create_heatmap_overlay, region_aware_voting, condition_aware_asymmetric_aggregation
         )
         import cv2
         
@@ -221,20 +246,37 @@ async def predict_with_gradcam(request: PredictRequest):
             else:
                 gradcam_heatmaps[region] = None
         
-        # Eksekusi mekanisme voting yang tersisa
+        # Eksekusi RACWV
         reg_result = region_aware_voting(predictions, region_weights, class_names, regions_list)
+        
+        # Eksekusi CAAA dengan Best Parameters dari JSON (GridSearch)
+        caaa_result = condition_aware_asymmetric_aggregation(
+            predictions=predictions,
+            class_names=class_names,
+            acne_max_threshold=0.72,
+            acne_min_regions=2,
+            acne_single_strong_threshold=0.88,
+            normal_guard_for_acne=0.35,
+            oily_region_threshold=0.37,
+            oily_min_regions=2,
+            oily_count_avg_min=0.20,
+            oily_avg_threshold=0.34,
+            oily_max_trigger=0.54,
+            oily_margin_tolerance=-0.15,
+            normal_min_threshold=0.58,
+            normal_fallback_margin=0.10
+        )
+        
+        # Penentuan hasil akhir berdasarkan pilihan user/frontend
+        final_result = caaa_result if request.aggregation_method.lower() == "caaa" else reg_result
         
         cfcm_base64 = None
         if request.full_face_image and request.bounding_boxes:
             from app.utils.helpers import create_composite_heatmap
             
-            # Decode gambar wajah penuh
             full_face_img = decode_base64_image(request.full_face_image)
-            
-            # Konversi objek Pydantic bounding_boxes jadi dictionary Python standar
             bboxes_dict = {k: v.dict() for k, v in request.bounding_boxes.items()}
             
-            # Generate gambar CFCM
             cfcm_img = create_composite_heatmap(full_face_img, raw_heatmaps_for_cfcm, bboxes_dict)
             if cfcm_img is not None:
                 cfcm_base64 = encode_image_to_base64(cfcm_img)
@@ -243,7 +285,8 @@ async def predict_with_gradcam(request: PredictRequest):
             "status": "success",
             "predictions": predictions,
             "region_aware_result": reg_result,
-            "final_result": reg_result,
+            "caaa_result": caaa_result,
+            "final_result": final_result,
             "gradcam_heatmaps": gradcam_heatmaps,
             "cfcm_image": cfcm_base64
         }
